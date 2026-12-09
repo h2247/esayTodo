@@ -2,7 +2,7 @@
 
 # esayTodo
 
-**一个 80 KB 出头的 Windows 桌面待办小工具**
+**一个 90 KB 上下的 Windows 桌面待办小工具**
 
 纯 Win32 API + GDI+ 手绘界面，不用 WPF / WinForms / 任何第三方库，零安装、零依赖，常驻内存 15–25 MB。
 
@@ -22,7 +22,7 @@
 
 > 一个够用的桌面待办，其实只需要几十 KB 的代码和一个系统自带的编译器。
 
-- **单文件可执行**，双击即用，不写注册表、不装服务、不联网
+- **单文件可执行**（约 91 KB），双击即用，不写注册表、不装服务、不联网
 - **常驻内存 15–25 MB**（同类 Electron 应用通常 200 MB+）
 - 界面全部 `GDI+` 自绘 + 双缓冲，没有 UI 框架开销
 - 数据是一个可读可改的 JSON：`%APPDATA%\EsayTodo\data.json`
@@ -61,11 +61,38 @@
 
 ## 快速开始
 
-### 运行
+### 运行（下载即用）
 
-需要一个已编译的 `esayTodo.exe`。自己编译只需一步（见下节），之后双击即可，不会弹黑框。
+下载 `esayTodo.exe`，双击运行。**不需要安装、不需要 .NET SDK、不需要联网**，不会弹黑框。
 
-### 编译
+**系统要求**：Windows 10 / 11（系统自带 .NET Framework 4.x）。
+单文件 91 KB，只依赖系统自带的 5 个框架程序集，不需要任何第三方 DLL。
+
+> ⚠️ **首次运行如果出现「Windows 已保护你的电脑」**
+> 点 **「更多信息」→「仍要运行」** 即可。
+>
+> 这是因为 exe 没有购买代码签名证书（个人项目通常都不会买），不是病毒。
+> 不放心的话，源码全部在这个仓库里 —— 自己双击一遍 `build.bat` 编译出来跑，完全可以验证。
+
+第一次启动会在 `%APPDATA%\EsayTodo\` 建立数据目录，从几条示例待办开始。
+
+### 校验下载的文件（可选）
+
+每个 Release 都附有这个版本 exe 的 SHA-256 值。下载后可以核对，确认文件完整、没被人替换过：
+
+```bat
+certutil -hashfile esayTodo.exe SHA256
+```
+
+把输出的一长串十六进制和 Release 说明里的值对比，完全一致即可。PowerShell 也可以用：
+
+```powershell
+Get-FileHash .\esayTodo.exe -Algorithm SHA256
+```
+
+### 从源码编译
+
+只依赖 Windows 自带的 **.NET Framework 4.x**（Win10 / Win11 默认就有），不需要 .NET SDK、不需要 Visual Studio、不需要联网。
 
 只依赖 Windows 自带的 **.NET Framework 4.x**（Win10 / Win11 默认就有），不需要 .NET SDK、不需要 Visual Studio、不需要联网。
 
