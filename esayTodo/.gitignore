@@ -1,0 +1,22 @@
+# 编译产物
+*.exe
+*.pdb
+*.obj
+*.res
+bin/
+obj/
+build/
+
+# 运行时数据与日志（属于本机用户，不进仓库）
+*.log
+data.json*
+*.bak
+
+# 编辑器 / 系统
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+desktop.ini

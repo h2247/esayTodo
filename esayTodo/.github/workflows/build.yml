@@ -1,0 +1,26 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile (system csc, C# 5)
+        shell: cmd
+        run: |
+          set CI=true
+          call build.bat
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: esayTodo-exe
+          path: esayTodo.exe
+          if-no-files-found: error
