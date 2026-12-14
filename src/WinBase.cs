@@ -11,7 +11,11 @@ namespace EsayTodo
 {
     internal delegate IntPtr WndProcDel(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    [StructLayout(LayoutKind.Sequential)]
+    // 注意：lpszName / lpszClass 必须是 IntPtr。
+    // 用 string 的话，结构体没声明 CharSet 时会按 ANSI 解析 —— 窗口标题是中文时，
+    // Marshal.PtrToStructure 会偶发抛"多字节代码页无法映射"异常，导致窗口没注册进 Map，
+    // 结果就是窗口出来了却不绘制、点它只有系统提示音。
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct CREATESTRUCT
     {
         public IntPtr lpCreateParams;
@@ -23,8 +27,8 @@ namespace EsayTodo
         public int y;
         public int x;
         public int style;
-        public string lpszName;
-        public string lpszClass;
+        public IntPtr lpszName;
+        public IntPtr lpszClass;
         public int dwExStyle;
     }
 
@@ -43,6 +47,7 @@ namespace EsayTodo
         protected IntPtr _memDC = IntPtr.Zero;
         protected IntPtr _memBmp = IntPtr.Zero;
         protected IntPtr _oldBmp = IntPtr.Zero;
+        protected int _bufW = 0, _bufH = 0;
 
         protected static Dictionary<IntPtr, WinBase> Map = new Dictionary<IntPtr, WinBase>();
         protected static HashSet<string> Classes = new HashSet<string>();
@@ -85,12 +90,15 @@ namespace EsayTodo
             return inst.WndProc(h, m, w, l);
         }
 
+        // 子类可覆写为 true，给窗口加一层系统的柔和投影
+        protected virtual bool DropShadow { get { return false; } }
+
         protected bool EnsureClass(string cls)
         {
             if (Classes.Contains(cls)) return true;
             WNDCLASSEX wc = new WNDCLASSEX();
             wc.cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEX));
-            wc.style = W.CS_DBLCLKS;
+            wc.style = (uint)(W.CS_DBLCLKS | (DropShadow ? W.CS_DROPSHADOW : 0));
             wc.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(Proc);
             wc.hInstance = N.GetModuleHandle(null);
             wc.hCursor = N.LoadCursor(IntPtr.Zero, new IntPtr(32512));
@@ -135,22 +143,31 @@ namespace EsayTodo
 
         protected void ApplyRegion(int radius)
         {
+            ApplyRegion(radius, true);
+        }
+
+        protected void ApplyRegion(int radius, bool redraw)
+        {
             if (_h == IntPtr.Zero) return;
             int d = radius * 2;
             IntPtr rgn = N.CreateRoundRectRgn(0, 0, _w + 1, _hgt + 1, d, d);
-            N.SetWindowRgn(_h, rgn, true);
+            N.SetWindowRgn(_h, rgn, redraw);
         }
 
         protected void EnsureBuffer()
         {
             if (_w <= 0 || _hgt <= 0) return;
+            // 尺寸变了必须重建，否则 BitBlt 出去的是上一尺寸的内容，拖动时会闪
+            if (_memDC != IntPtr.Zero && _memBmp != IntPtr.Zero && _bufW == _w && _bufH == _hgt) return;
+            ReleaseBuffer();
+
             IntPtr screen = N.GetDC(IntPtr.Zero);
             try
             {
                 if (_memDC == IntPtr.Zero) _memDC = N.CreateCompatibleDC(screen);
-                if (_memBmp != IntPtr.Zero) return;
                 _memBmp = N.CreateCompatibleBitmap(screen, _w, _hgt);
                 _oldBmp = N.SelectObject(_memDC, _memBmp);
+                _bufW = _w; _bufH = _hgt;
             }
             finally
             {
@@ -166,6 +183,7 @@ namespace EsayTodo
                 N.DeleteObject(_memBmp);
                 _memBmp = IntPtr.Zero;
             }
+            _bufW = 0; _bufH = 0;
         }
 
         protected virtual void Paint(Graphics g, int w, int h) { }

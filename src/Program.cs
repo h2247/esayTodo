@@ -78,10 +78,11 @@ namespace EsayTodo
                 if (!isNew)
                 {
                     Log.Write("已有实例在运行，激活旧窗口");
-                    IntPtr old = N.FindWindow(null, "esayTodo");
+                    IntPtr old = N.FindWindow("EsayTodoMain", null);
                     if (old != IntPtr.Zero)
                     {
-                        N.ShowWindow(old, W.SW_SHOW);
+                        // 让已有实例自己把面板显示出来（直接 ShowWindow 会让它的内部状态对不上）
+                        N.SendMessage(old, 0x0400 + 11, IntPtr.Zero, IntPtr.Zero);
                         N.SetForegroundWindow(old);
                     }
                     return;
@@ -90,6 +91,10 @@ namespace EsayTodo
                 string dataPath = Path.Combine(Store.DataDir, "data.json");
                 Log.Write("数据文件: " + dataPath);
                 Store store = new Store(dataPath);
+                T.ApplyTheme(store.S.Theme);
+                T.CharSpace = store.S.CharSpace * (float)Ui.Scale;
+                if (store.S.FontScale > 0.01 && Math.Abs(store.S.FontScale - 1.0) > 0.01)
+                    T.Init(scale * (float)store.S.FontScale);
                 Log.Write("读取完成：清单 " + store.Lists.Count + " 个，待办 " + store.Todos.Count + " 条");
 
                 MainWindow win = new MainWindow(store);
@@ -98,6 +103,11 @@ namespace EsayTodo
                     Log.Write("主窗口创建失败，退出");
                     return;
                 }
+
+                // 常驻贴边的小胶囊，和面板是两个独立窗口
+                CapsuleWindow cap = new CapsuleWindow();
+                win.AttachCapsule(cap);
+                if (!cap.Create(store, win)) Log.Write("胶囊窗口创建失败");
 
                 MSG msg;
                 int r;

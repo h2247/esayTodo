@@ -16,6 +16,8 @@ namespace EsayTodo
         private bool _ok;
         private Rectangle _rField, _rOk, _rCancel;
 
+        protected override bool DropShadow { get { return true; } }
+
         private static SubclassProc _del = new SubclassProc(EditProc);
         private static int _charLogged;
         private static PromptWindow _current;
@@ -74,7 +76,7 @@ namespace EsayTodo
             {
                 Log.Write("输入框创建失败 err=" + Marshal.GetLastWin32Error());
             }
-            _brush = N.CreateSolidBrush(0x00FFFFFF);
+            _brush = N.CreateSolidBrush(ColorRef(T.Card));
 
             N.EnableWindow(parent, false);
             N.ShowWindow(_h, W.SW_SHOW);
@@ -137,20 +139,21 @@ namespace EsayTodo
             return N.DefSubclassProc(h, m, w, l);
         }
 
+        private static uint ColorRef(Color c)
+        {
+            return (uint)(c.R | (c.G << 8) | (c.B << 16));
+        }
+
         protected override void Paint(Graphics g, int w, int h)
         {
-            using (SolidBrush b = new SolidBrush(T.Card)) g.FillRectangle(b, 0, 0, w, h);
-            T.StrokeRound(g, new Rectangle(0, 0, w - 1, h - 1), Ui.Px(16), T.Border, 1f);
+            T.DialogFrame(g, w, h, Ui.Px(16));
             T.TextLeft(g, _title, T.BodyBold, T.Text, Ui.Px(18), Ui.Px(18), w - Ui.Px(36), Ui.Px(26));
 
-            T.FillRound(g, _rField, Ui.Px(9), Color.White);
-            T.StrokeRound(g, _rField, Ui.Px(9), Color.FromArgb(0xD8, 0xDF, 0xD0), 1f);
+            T.FillRound(g, _rField, Ui.Px(9), T.Field);
+            T.StrokeRound(g, _rField, Ui.Px(9), T.Border, 1f);
 
-            T.FillRound(g, _rOk, Ui.Px(9), T.Accent);
-            T.TextCenter(g, "确定", T.BodyBold, Color.White, _rOk);
-
-            T.FillRound(g, _rCancel, Ui.Px(9), Color.FromArgb(0xF0, 0xF2, 0xEA));
-            T.TextCenter(g, "取消", T.Body, T.Muted, _rCancel);
+            T.Btn(g, _rOk, "确定", 1, true);
+            T.Btn(g, _rCancel, "取消", 0, false);
         }
 
         protected override IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l)
@@ -170,7 +173,7 @@ namespace EsayTodo
                     }
 
                 case W.WM_CTLCOLOREDIT:
-                    N.SetBkColor(w, 0x00FFFFFF);
+                    N.SetBkColor(w, ColorRef(T.Card));
                     N.SetTextColor(w, (uint)(T.Text.R | (T.Text.G << 8) | (T.Text.B << 16)));
                     if (_brush != IntPtr.Zero) return _brush;
                     break;

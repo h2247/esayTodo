@@ -2,17 +2,20 @@
 
 # esayTodo
 
-**一个 90 KB 上下的 Windows 桌面待办小工具**
+**一个 116 KB 的 Windows 桌面待办小工具**
 
-纯 Win32 API + GDI+ 手绘界面，不用 WPF / WinForms / 任何第三方库，零安装、零依赖，常驻内存 15–25 MB。
+纯 Win32 API + GDI+ 手绘界面，不用 WPF / WinForms / 任何第三方库，零安装、零依赖，常驻内存通常在 10 MB 以内。
 
 </div>
 
 ![预览](docs/preview.png)
 
-设置面板（自绘，即时生效）：
+设置面板（自绘，即时生效，视觉 / 行为两页）：
 
-![设置](docs/settings.png)
+<p align="center">
+  <img src="docs/settings.png" width="47%" />
+  <img src="docs/behavior.png" width="47%" />
+</p>
 
 ---
 
@@ -22,8 +25,8 @@
 
 > 一个够用的桌面待办，其实只需要几十 KB 的代码和一个系统自带的编译器。
 
-- **单文件可执行**（约 91 KB），双击即用，不写注册表、不装服务、不联网
-- **常驻内存 15–25 MB**（同类 Electron 应用通常 200 MB+）
+- **单文件可执行**（116 KB），双击即用，不写注册表、不装服务、不联网
+- **常驻内存 10 MB 以内**（收起成胶囊时约 1 MB；同类 Electron 应用通常 200 MB+）
 - 界面全部 `GDI+` 自绘 + 双缓冲，没有 UI 框架开销
 - 数据是一个可读可改的 JSON：`%APPDATA%\EsayTodo\data.json`
 
@@ -42,22 +45,27 @@
 
 **窗口**
 - 无边框极简界面，四边四角均可拖动缩放（自行实现，因此没有 Win11 的 DWM 灰边）
+- 所有弹出菜单与对话框都是自绘的：同一套圆角、描边、投影与按钮样式，切换配色时一起跟随
 - 窗口置顶开关、最小尺寸 320×400、高 DPI 适配
 - 关闭默认收进系统托盘、单实例、开机自启（HKCU Run，可随手关掉）
 
 **设置面板**
 - 顶部两页：`视觉` / `行为`，全部自绘（分段条、步进器、开关），改完**即时生效**并自动保存
-- 视觉页：胶囊大小 **75%–160%**、闲置透明度 **0%–75%**、边缘平滑 **标准 / 平滑 / 极致**（2×、3× 超采样渲染）、自动缩回、全屏时隐藏
-- 行为页：窗口置顶、开机自启、关闭窗口时收到托盘
-- 一键「恢复默认」
+- 视觉页：胶囊大小 **75%–160%**、闲置透明度 **0%–75%**、边缘平滑 **标准 / 平滑 / 极致**（2×、3× 超采样渲染）、**字体大小 85%–120%**、**字间距 标准 / 适中 / 宽松**（逐字排版）、全屏时隐藏
+- 行为页：窗口置顶、开机自启、关闭窗口时收到托盘、**启动时展开面板**、**完成项自动隐藏**、**托盘左键显示面板**、**提醒响铃间隔 1–10 秒**、**提醒静音**
+- 「恢复本页默认」：视觉页与行为页分开重置，当前页没有改动时按钮置灰
 
 **胶囊模式（核心玩法）**
 - 收起后变成一枚贴边小胶囊：贴左右是横向 56×34，贴上下是竖向 34×56
-- **闲置自动缩回一半**，鼠标靠近时 170ms 缓动滑出；单击弹下拉列表直接勾选，双击展开完整窗口
+- 胶囊常驻贴边，闲置时淡出；单击弹出清单列表，点一次打开该清单的窗口、再点一次收回
 - 四边都能吸附（左 / 右 / 上 / 下），底边不会压到任务栏
 - **始终置顶**，但检测到全屏程序（游戏 / 全屏视频 / 演示）会自动隐藏
 - 胶囊和窗口位置互相独立：收起在哪、展开回哪，谁也不带动谁
 - 用**分层窗口 + 逐像素 alpha**（预乘 ARGB）渲染，圆角是真正的抗锯齿，没有硬裁剪的毛边和白边
+
+<p align="center">
+  <img src="docs/droplist.png" width="140" />
+</p>
 
 ## 快速开始
 
@@ -66,7 +74,7 @@
 下载 `esayTodo.exe`，双击运行。**不需要安装、不需要 .NET SDK、不需要联网**，不会弹黑框。
 
 **系统要求**：Windows 10 / 11（系统自带 .NET Framework 4.x）。
-单文件 91 KB，只依赖系统自带的 5 个框架程序集，不需要任何第三方 DLL。
+单文件 116 KB，只依赖系统自带的 4 个框架程序集，不需要任何第三方 DLL。
 
 > ⚠️ **首次运行如果出现「Windows 已保护你的电脑」**
 > 点 **「更多信息」→「仍要运行」** 即可。
@@ -94,8 +102,6 @@ Get-FileHash .\esayTodo.exe -Algorithm SHA256
 
 只依赖 Windows 自带的 **.NET Framework 4.x**（Win10 / Win11 默认就有），不需要 .NET SDK、不需要 Visual Studio、不需要联网。
 
-只依赖 Windows 自带的 **.NET Framework 4.x**（Win10 / Win11 默认就有），不需要 .NET SDK、不需要 Visual Studio、不需要联网。
-
 ```bat
 :: 在项目根目录
 build.bat
@@ -112,7 +118,7 @@ build.bat
 csc /nologo /target:winexe /optimize+ /langversion:5 ^
     /win32manifest:app.manifest ^
     /out:esayTodo.exe ^
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll ^
     src\*.cs
 ```
 
@@ -125,16 +131,14 @@ csc /nologo /target:winexe /optimize+ /langversion:5 ^
 | 点方框 | 勾选 / 取消完成 |
 | 双击文字 | 编辑 |
 | 点行尾 `⋯` 或右键 | 编辑 / 提醒 / 置顶 / 移到清单 / 删除 |
-| 点右上 `⋯` 菜单 | 新建 / 收起成胶囊 / **设置…** / 退出 |
+| 点右上 `⋯` 菜单 | 新建待办 / 新建清单 / 清除已完成 / **设置…** / 关于 / 退出 |
 | 点顶部清单胶囊 | 切换、新建、重命名、删除清单 |
 | `☆` | 窗口置顶开关 |
-| 竖胶囊按钮 | 收起成贴边胶囊；单击弹下拉列表，双击展开 |
-| `✕` | 收进系统托盘（不是退出） |
+| 竖胶囊按钮 | 隐藏面板（胶囊始终贴在屏幕边，随时点开清单） |
 | 拖标题栏 / 拖边缘 | 移动 / 缩放 |
 
-快捷键：`Ctrl+N` 新建 · `Ctrl+M` 收起/展开 · `Ctrl+H` 收进托盘
 
-托盘右键：显示 / 置顶 / 开机自启 / 收起成胶囊 / 设置 / 退出
+托盘右键：窗口置顶 / 开机自启 / 设置… / 退出
 
 ## 项目结构
 
@@ -142,18 +146,22 @@ csc /nologo /target:winexe /optimize+ /langversion:5 ^
 esayTodo/
 ├─ build.bat            双击编译
 ├─ app.manifest         comctl32 v6 + DPI aware（编译时嵌入）
-├─ docs/preview.png     界面预览
+├─ docs/                界面截图（主界面 / 设置视觉页 / 设置行为页 / 清单下拉）
 └─ src/
    ├─ Native.cs         Win32 常量 / 结构体 / P-Invoke
    ├─ Theme.cs          配色、字体、圆角、对勾等绘制工具
    ├─ Store.cs          JSON 数据模型与读写
    ├─ WinBase.cs        窗口基类：注册窗口类、双缓冲绘制、去边框
-   ├─ MainWindow.cs     主窗口：绘制、点击、菜单、托盘、提醒、胶囊吸附
-   ├─ DropListWindow.cs 胶囊点开的下拉列表
+   ├─ MainWindow.cs     主窗口：绘制、点击、托盘、提醒、拉伸、胶囊吸附
+   ├─ CapsuleWindow.cs  贴边胶囊（分层窗口，逐像素 alpha）
+   ├─ DropListWindow.cs 胶囊点开的清单列表（每条宽度跟随标题长度）
+   ├─ MenuWindow.cs     自绘弹出菜单（勾选 / 禁用 / 分隔线 / 子菜单）
+   ├─ ConfirmWindow.cs  自绘确认与提示框（删除确认、关于）
    ├─ AlarmWindow.cs    闹钟式提醒窗（置顶 + 循环响铃）
    ├─ PromptWindow.cs   小型输入框（编辑待办 / 新建清单 / 重命名）
    ├─ RemindWindow.cs   自定义提醒时间（自绘月历 + 时分滚轮）
    ├─ SettingsWindow.cs 设置面板（视觉 / 行为，自绘分段条、步进器、开关）
+   ├─ Json.cs           极简 JSON 读写（不依赖 System.Web.Extensions）
    └─ Program.cs        入口：DPI、单实例、日志、迁移、消息循环
 ```
 

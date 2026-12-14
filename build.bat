@@ -24,7 +24,7 @@ echo.
 
 if exist "esayTodo.exe" del "esayTodo.exe"
 
-"%CSC%" /nologo /langversion:5 %MANIFEST% /target:winexe /optimize+ /out:"esayTodo.exe" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll src\*.cs
+"%CSC%" /nologo /langversion:5 %MANIFEST% /target:winexe /optimize+ /out:"esayTodo.exe" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll src\*.cs
 
 if errorlevel 1 (
     echo.

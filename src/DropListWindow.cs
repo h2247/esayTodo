@@ -1,79 +1,239 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace EsayTodo
 {
     /// <summary>
-    /// 胶囊点开后的下拉列表（贴边气泡）：直接看待办、勾一条、或展开完整窗口。
+    /// 胶囊点开的清单菜单：每枚清单是一颗独立小白胶囊，背景完全透明（分层窗口逐像素渲染）。
+    /// 菜单贴屏幕边，鼠标移到某颗上它从边缘滑出来一点（原来给胶囊的伸缩效果搬到了这里），
+    /// 右侧显示该清单未完成的待办数量。
     /// </summary>
     internal class DropListWindow : WinBase
     {
-        private const int MAX_ROWS = 7;
+        private const int MAX_ROWS = 12;
+        private const int ROW_H = 27;
+        private const int GAP_Y = 5;
+        private const int PAD = 3;
+        private const int SLIDE = 8;      // 悬停滑出距离
+        private const int SLIDE_MS = 110;
+        private const int TIMER_ANIM = 1;
+        private const int TIMER_FADE = 2;
+        private const int FADE_MS = 180;
+        private const int DRAW_MS = 280;
+        private const int TIMER_DRAW = 3;
+        private const int WM_MOUSELEAVE = 0x02A3;
+        private const int TME_LEAVE = 0x00000002;
 
         private MainWindow _owner;
         private Store _s;
-        private List<TodoItem> _items = new List<TodoItem>();
+        private Rectangle _capRect = Rectangle.Empty;
+        private string _side = "";
+        private List<TodoList> _lists = new List<TodoList>();
         private List<Rectangle> _rows = new List<Rectangle>();
-        private Rectangle _rHead = Rectangle.Empty;
-        private Rectangle _rOpen = Rectangle.Empty;
+        private List<int> _wids = new List<int>();
+        private List<int> _counts = new List<int>();
+        private List<int> _nameW = new List<int>();
+        private List<int> _numW = new List<int>();
         private int _hotRow = -1;
-        private bool _hotOpen;
         private bool _dead;
-        private int _born;
+
+        private int _dirX = -1;           // -1: 往左滑  +1: 往右滑
+        private float _off;
+        private float _offFrom;
+        private int _animStart;
+        private int _wx, _wy;
+        private int _flat = 2;
+        private float _fade = 1f;
+        private int _fadeStart;
+        private bool _tracking;
+        private float _drawX, _drawY;
+        private float _drawFromX, _drawFromY;
+        private int _drawStart;
+
+        // 分层窗口渲染缓存
+        private IntPtr _rdc = IntPtr.Zero;
+        private IntPtr _rdib = IntPtr.Zero;
+        private IntPtr _rdibOld = IntPtr.Zero;
+        private Bitmap _rbmp;
+        private Graphics _rg;
+        private int _cw, _ch;
 
         public bool Open(MainWindow owner, Rectangle capRect, string side)
         {
             _owner = owner;
             _s = owner.Data;
-            _items = _s.Visible();
-            if (_items.Count > MAX_ROWS) _items = _items.GetRange(0, MAX_ROWS);
+            _capRect = capRect;
+            _side = side;
 
-            int w = Ui.Px(244);
-            int rows = Math.Max(1, _items.Count);
-            int h = Ui.Px(8) + Ui.Px(26) + rows * Ui.Px(30) + Ui.Px(6) + Ui.Px(30) + Ui.Px(8);
-
-            Rectangle wa = Screen();
-            int gap = Ui.Px(6);
-            int x, y;
-            if (side == "top" || side == "bottom")
-            {
-                x = capRect.X + capRect.Width / 2 - w / 2;
-                y = (side == "top") ? capRect.Bottom + gap : capRect.Top - gap - h;
-            }
-            else
-            {
-                bool rightSide = (side == "right") || (capRect.X + capRect.Width / 2 > wa.Left + wa.Width / 2);
-                x = rightSide ? capRect.Left - gap - w : capRect.Right + gap;
-                y = capRect.Top + capRect.Height / 2 - h / 2;
-            }
-            if (y < wa.Top + gap) y = wa.Top + gap;
-            if (y + h > wa.Bottom - gap) y = wa.Bottom - gap - h;
-            if (y < wa.Top) y = wa.Top;
-            if (x < wa.Left) x = wa.Left;
-            if (x + w > wa.Right) x = wa.Right - w;
-            if (y + h > wa.Bottom) y = wa.Bottom - h;
+            int w, h, x, y;
+            ComputeLayout(out w, out h, out x, out y);
 
             if (!Create("EsayTodoDrop", "esayTodo", x, y, w, h,
-                W.WS_POPUP | W.WS_CLIPCHILDREN, W.WS_EX_TOOLWINDOW | W.WS_EX_TOPMOST))
+                W.WS_POPUP, W.WS_EX_TOOLWINDOW | W.WS_EX_TOPMOST | W.WS_EX_LAYERED | W.WS_EX_NOACTIVATE))
             {
                 _owner = null;
                 return false;
             }
 
-            ApplyRegion(Ui.Px(12));
-            _born = Environment.TickCount;
-            Layout();
+            _wx = x; _wy = y;
+            _fade = 0f;
+            _fadeStart = Environment.TickCount;
 
-            N.ShowWindow(_h, W.SW_SHOW);
-            N.SetForegroundWindow(_h);
-            N.InvalidateRect(_h, IntPtr.Zero, false);
+            // 抽屉效果：整块内容从贴的那个边外面滑进来
+            bool vertical = (_side == "top" || _side == "bottom");
+            if (vertical) { _drawFromX = 0; _drawFromY = (_side == "top") ? -h : h; }
+            else { _drawFromX = (_dirX < 0) ? w : -w; _drawFromY = 0; }
+            _drawX = _drawFromX;
+            _drawY = _drawFromY;
+            _drawStart = Environment.TickCount;
+
+            Layout();
+            Render();
+            N.SetTimer(_h, new IntPtr(TIMER_FADE), 16, IntPtr.Zero);
+            N.SetTimer(_h, new IntPtr(TIMER_DRAW), 16, IntPtr.Zero);
+            N.ShowWindow(_h, W.SW_SHOWNA);
             return true;
+        }
+
+        // 胶囊位置变了（被拖动）后同步锚点，保证 Sync 重算位置时贴着胶囊
+        public void UpdateAnchor(Rectangle capRect)
+        {
+            _capRect = capRect;
+        }
+
+        // 清单被增删改、或者当前清单变了之后调用：菜单是常驻窗口，内容不会自己更新
+        public void Sync()
+        {
+            if (_h == IntPtr.Zero || _s == null) return;
+            int w, h, x, y;
+            ComputeLayout(out w, out h, out x, out y);
+            if (w != _w || h != _hgt || x != _wx || y != _wy)
+            {
+                _w = w; _hgt = h; _wx = x; _wy = y;
+                if (_hotRow >= _lists.Count) { _hotRow = -1; _off = 0f; }
+                N.SetWindowPos(_h, IntPtr.Zero, x, y, w, h, W.SWP_NOZORDER | W.SWP_NOACTIVATE);
+            }
+            Layout();
+            Render();
+        }
+
+        // 读数据 + 算窗口尺寸 + 算窗口位置（Open 和 Sync 共用）
+        private void ComputeLayout(out int w, out int h, out int x, out int y)
+        {
+            _lists = new List<TodoList>(_s.Lists);
+            if (_lists.Count > MAX_ROWS) _lists = _lists.GetRange(0, MAX_ROWS);
+
+            _wids.Clear();
+            _counts.Clear();
+            _nameW.Clear();
+            _numW.Clear();
+            int maxW = Ui.Px(100);
+            try
+            {
+                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                    for (int i = 0; i < _lists.Count; i++)
+                    {
+                        int tw = (int)Math.Ceiling(T.MeasureW(g, _lists[i].Name, T.Body));
+                        int c = CountOf(_lists[i].Id);
+                        int cw = (c > 0) ? (int)Math.Ceiling(T.MeasureW(g, c.ToString(), T.Mini)) : 0;
+                        // |✓ 文字 数字| —— 左右只留 3px，内容紧贴边缘
+                        int wid = Ui.Px(3) + Ui.Px(13) + Ui.Px(2) + tw
+                                  + (c > 0 ? Ui.Px(3) + cw : 0) + Ui.Px(3);
+                        _nameW.Add(tw);
+                        _numW.Add(cw);
+                        _wids.Add(wid);
+                        _counts.Add(c);
+                        if (wid > maxW) maxW = wid;
+                    }
+                }
+            }
+            catch
+            {
+                for (int i = 0; i < _lists.Count; i++) { _wids.Add(Ui.Px(90)); _counts.Add(0); _nameW.Add(Ui.Px(60)); _numW.Add(0); }
+                maxW = Ui.Px(90);
+            }
+
+            int rowH = Ui.Px(ROW_H);
+            int gapY = Ui.Px(GAP_Y);
+            int pad = Ui.Px(PAD);
+            int slide = Ui.Px(SLIDE);
+            int n = Math.Max(1, _lists.Count);
+            h = pad * 2 + n * rowH + (n - 1) * gapY;
+
+            Rectangle wa = Screen();
+            bool vertical = (_side == "top" || _side == "bottom");
+            bool rightSide = !vertical && ((_side == "right") ||
+                (_capRect.X + _capRect.Width / 2 > wa.Left + wa.Width / 2));
+
+            if (vertical) { _dirX = 0; _flat = (_side == "top") ? 3 : 4; }
+            else { _dirX = rightSide ? -1 : 1; _flat = rightSide ? 2 : 1; }
+
+            // 只有左右贴边才需要给滑出留空间
+            w = maxW + Ui.Px(2) + (vertical ? 0 : slide);
+
+            if (vertical)
+            {
+                x = _capRect.X + _capRect.Width / 2 - w / 2;
+                y = (_side == "top") ? _capRect.Bottom : _capRect.Top - h;
+            }
+            else
+            {
+                x = rightSide ? wa.Right - w : wa.Left;   // 贴屏幕边，不留缝
+                y = _capRect.Bottom;
+                if (y + h > wa.Bottom) y = _capRect.Top - h;   // 下面放不下就翻到上方
+            }
+            if (y < wa.Top) y = wa.Top;
+            if (y + h > wa.Bottom) y = wa.Bottom - h;
+            if (x < wa.Left) x = wa.Left;
+            if (x + w > wa.Right) x = wa.Right - w;
+        }
+
+        private int CountOf(string listId)
+        {
+            int n = 0;
+            for (int i = 0; i < _s.Todos.Count; i++)
+            {
+                if (_s.Todos[i].ListId == listId && !_s.Todos[i].Done) n++;
+            }
+            return n;
         }
 
         public void CloseNow()
         {
             Close();
+        }
+
+        // 全屏游戏时临时藏起来，退出全屏再放回来（不销毁，状态全保留）
+        public void HideTemp()
+        {
+            if (_h != IntPtr.Zero) N.ShowWindow(_h, W.SW_HIDE);
+        }
+
+        public void ShowTemp()
+        {
+            if (_h == IntPtr.Zero) return;
+            N.ShowWindow(_h, W.SW_SHOWNA);
+            N.SetWindowPos(_h, W.HWND_TOPMOST, 0, 0, 0, 0,
+                W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE);
+            Render();
+        }
+
+        public void BringToFront()
+        {
+            if (_h == IntPtr.Zero) return;
+            N.SetWindowPos(_h, W.HWND_TOPMOST, 0, 0, 0, 0,
+                W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE);
+        }
+
+        public void Refresh()
+        {
+            Sync();
         }
 
         private void Close()
@@ -95,105 +255,203 @@ namespace EsayTodo
 
         private void Layout()
         {
-            int pad = Ui.Px(8);
-            _rHead = new Rectangle(pad, Ui.Px(9), _w - pad * 2, Ui.Px(24));
+            int rowH = Ui.Px(ROW_H);
+            int gapY = Ui.Px(GAP_Y);
+            int pad = Ui.Px(PAD);
             _rows.Clear();
-            int y = Ui.Px(8) + Ui.Px(26);
-            for (int i = 0; i < _items.Count; i++)
+            int y = pad;
+            for (int i = 0; i < _lists.Count; i++)
             {
-                _rows.Add(new Rectangle(pad, y, _w - pad * 2, Ui.Px(30)));
-                y += Ui.Px(30);
+                int wid = (i < _wids.Count) ? _wids[i] : Ui.Px(100);
+                int x;
+                if (_dirX < 0) x = _w - Ui.Px(1) - wid;      // 贴右：右边缘齐屏
+                else if (_dirX > 0) x = Ui.Px(1);            // 贴左：左边缘齐屏
+                else x = (_w - wid) / 2;                     // 贴上下：居中
+                _rows.Add(new Rectangle(x, y, wid, rowH));
+                y += rowH + gapY;
             }
-            _rOpen = new Rectangle(pad, _hgt - Ui.Px(8) - Ui.Px(30), _w - pad * 2, Ui.Px(30));
         }
 
-        // ---------------------------------------------------------------- 绘制
-        protected override void Paint(Graphics g, int w, int h)
+        // ------------------------------------------------------------ 渲染
+        private void Render()
         {
-            Layout();
-            using (SolidBrush b = new SolidBrush(T.Card)) g.FillRectangle(b, 0, 0, w, h);
-            T.StrokeRound(g, new Rectangle(0, 0, w - 1, h - 1), Ui.Px(12), T.Border, 1f);
+            if (_h == IntPtr.Zero) return;
+            int w = _w, h = _hgt;
+            if (w <= 0 || h <= 0) return;
+            if (!EnsureCache(w, h)) return;
 
-            string name = _s.CurList == null ? "今天" : _s.CurList.Name;
-            T.TextLeft(g, name, T.Small, T.AccentDeep, _rHead.X, _rHead.Y, _rHead.Width / 2, _rHead.Height);
-            T.Str(g, _s.UndoneCount() + " 项未完成", T.Mini, T.Muted, _rHead,
-                StringAlignment.Far, StringAlignment.Center, false);
-
-            if (_items.Count == 0)
-            {
-                T.Str(g, "这一页还是空的", T.Small, Color.FromArgb(0xB9, 0xC2, 0xB3),
-                    new Rectangle(0, _rHead.Bottom, w, Ui.Px(30)),
-                    StringAlignment.Center, StringAlignment.Center, false);
-            }
-
-            for (int i = 0; i < _items.Count; i++)
+            _rg.Clear(Color.Transparent);
+            _rg.ResetTransform();
+            if (_drawX != 0f || _drawY != 0f) _rg.TranslateTransform(_drawX, _drawY);
+            for (int i = 0; i < _rows.Count && i < _lists.Count; i++)
             {
                 Rectangle r = _rows[i];
                 if (i == _hotRow)
-                    T.FillRound(g, new Rectangle(r.X, r.Y + Ui.Px(1), r.Width, r.Height - Ui.Px(2)), Ui.Px(7), T.RowHover);
-                DrawItem(g, _items[i], r);
-            }
-
-            using (Pen p = new Pen(T.Border, 1f))
-            {
-                int ly = _rOpen.Top - Ui.Px(5);
-                g.DrawLine(p, Ui.Px(8), ly, w - Ui.Px(8), ly);
-            }
-
-            if (_hotOpen)
-                T.FillRound(g, new Rectangle(_rOpen.X, _rOpen.Y + Ui.Px(1), _rOpen.Width, _rOpen.Height - Ui.Px(2)), Ui.Px(7), T.RowHover);
-            T.TextCenter(g, "打开完整窗口  ↗", T.Small, T.AccentDeep, _rOpen);
-        }
-
-        private void DrawItem(Graphics g, TodoItem t, Rectangle r)
-        {
-            int s = Ui.Px(16);
-            Rectangle box = new Rectangle(r.X + Ui.Px(4), r.Y + (r.Height - s) / 2, s, s);
-            if (t.Done)
-            {
-                T.FillRound(g, box, Ui.Px(5), T.Accent);
-                Rectangle inner = new Rectangle(box.X + Ui.Px(3), box.Y + Ui.Px(3), box.Width - Ui.Px(6), box.Height - Ui.Px(6));
-                T.Check(g, inner, Color.White, Math.Max(1.3f, 1.6f * Ui.Scale));
-            }
-            else
-            {
-                T.FillRound(g, box, Ui.Px(5), Color.White);
-                T.StrokeRound(g, box, Ui.Px(5), Color.FromArgb(0xCF, 0xD9, 0xC4), Math.Max(1f, 1.2f * Ui.Scale));
-            }
-
-            int textX = box.Right + Ui.Px(9);
-            int textW = r.Right - textX - Ui.Px(4);
-
-            if (!string.IsNullOrEmpty(t.RemindAt))
-            {
-                int mw = Ui.Px(88);
-                DateTime when;
-                bool overdue = Store.ParseTime(t.RemindAt, out when) && when < DateTime.Now && !t.Done && !t.Weekly;
-                Color mc = overdue ? T.Danger : (t.Weekly ? T.Accent : Color.FromArgb(0xA9, 0xB4, 0x9F));
-                T.Str(g, MainWindow.RemindText(t), T.Mini, mc,
-                    new Rectangle(r.Right - mw, r.Y, mw, r.Height),
-                    StringAlignment.Far, StringAlignment.Center, true);
-                textW -= mw;
-            }
-            if (textW < 20) textW = 20;
-
-            T.TextLeft(g, t.Text, T.Body, t.Done ? T.TextDone : T.Text, textX, r.Y, textW, r.Height);
-
-            if (t.Done)
-            {
-                float mw = 0f;
-                try { mw = g.MeasureString(t.Text, T.Body).Width; }
-                catch { mw = textW; }
-                if (mw > textW) mw = textW;
-                int ly = r.Y + r.Height / 2;
-                using (Pen p = new Pen(T.TextDone, Math.Max(1f, Ui.Scale)))
                 {
-                    g.DrawLine(p, textX + 1, ly, textX + 1 + (int)mw, ly);
+                    int e = Ui.Px(2);
+                    int dx = (int)Math.Round(_off) * _dirX;
+                    r = new Rectangle(r.X + dx - e, r.Y - e, r.Width + e * 2, r.Height + e * 2);
                 }
+                PaintChip(_rg, r, i, i == _hotRow);
+            }
+
+            _rg.ResetTransform();
+            IntPtr screenDC = N.GetDC(IntPtr.Zero);
+            try
+            {
+                POINT dst = new POINT(_wx, _wy);
+                POINT src = new POINT(0, 0);
+                SIZE size = new SIZE(w, h);
+                BLENDFUNCTION bf = new BLENDFUNCTION();
+                bf.BlendOp = 0;
+                bf.BlendFlags = 0;
+                int fa = (int)Math.Round(_fade * 255f);
+                if (fa < 0) fa = 0;
+                if (fa > 255) fa = 255;
+                bf.SourceConstantAlpha = (byte)fa;
+                bf.AlphaFormat = 1;
+                N.UpdateLayeredWindow(_h, screenDC, ref dst, ref size, _rdc, ref src, 0, ref bf, W.ULW_ALPHA);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("清单菜单渲染失败: " + ex.Message);
+            }
+            finally
+            {
+                N.ReleaseDC(IntPtr.Zero, screenDC);
             }
         }
 
-        // ---------------------------------------------------------------- 消息
+        private void PaintChip(Graphics g, Rectangle r, int idx, bool hot)
+        {
+            bool cur = (_s.CurList != null && _lists[idx].Id == _s.CurList.Id);
+            int rad = r.Height / 2;
+
+            int shAlpha = hot ? 44 : 20;
+            T.FillEdge(g, new Rectangle(r.X, r.Y + Ui.Px(2), r.Width, r.Height),
+                rad, _flat, Color.FromArgb(shAlpha, T.Shadow.R, T.Shadow.G, T.Shadow.B));
+
+            Color fill = hot ? T.RowHover : T.Card;
+            Color border = cur ? T.Accent : T.Border;
+            T.ChipEdge(g, r, rad, _flat, border, fill);
+
+            float a = Math.Max(1f, Ui.Scale);
+
+            // 对勾紧挨文字
+            int tickSize = Ui.Px(13);
+            int x = r.X + Ui.Px(3);
+            Rectangle box = new Rectangle(x, r.Y + (r.Height - tickSize) / 2, tickSize, tickSize);
+            if (cur) T.Check(g, box, T.Accent, Math.Max(1.3f, 1.6f * a));
+
+            int textX = x + tickSize + Ui.Px(2);
+            int nameW = (idx < _nameW.Count) ? _nameW[idx] : Ui.Px(70);
+
+            T.TextLeft(g, _lists[idx].Name, cur ? T.BodyBold : T.Body, T.Text,
+                textX, r.Y, nameW + Ui.Px(6), r.Height);
+
+            // 数字紧跟标题
+            if (idx < _counts.Count && _counts[idx] > 0)
+            {
+                int nw = (idx < _numW.Count && _numW[idx] > 0) ? _numW[idx] : Ui.Px(10);
+                T.TextLeft(g, _counts[idx].ToString(), T.Mini, cur ? T.AccentDeep : T.Muted,
+                    textX + nameW + Ui.Px(3), r.Y, nw + Ui.Px(2), r.Height);
+            }
+        }
+
+        private bool EnsureCache(int w, int h)
+        {
+            if (_rdc != IntPtr.Zero && _cw == w && _ch == h) return true;
+            ReleaseCache();
+
+            IntPtr screen = N.GetDC(IntPtr.Zero);
+            try
+            {
+                _rdc = N.CreateCompatibleDC(screen);
+                if (_rdc == IntPtr.Zero) return false;
+
+                BITMAPINFO bmi = new BITMAPINFO();
+                bmi.bmiHeader.biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+                bmi.bmiHeader.biWidth = w;
+                bmi.bmiHeader.biHeight = -h;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = 0;
+
+                IntPtr bits;
+                _rdib = N.CreateDIBSection(_rdc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+                if (_rdib == IntPtr.Zero)
+                {
+                    N.DeleteDC(_rdc);
+                    _rdc = IntPtr.Zero;
+                    return false;
+                }
+                _rdibOld = N.SelectObject(_rdc, _rdib);
+
+                _rbmp = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
+                _rg = Graphics.FromImage(_rbmp);
+                _rg.SmoothingMode = SmoothingMode.AntiAlias;
+                _rg.CompositingQuality = CompositingQuality.HighQuality;
+                _rg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                _rg.PixelOffsetMode = PixelOffsetMode.None;
+
+                _cw = w; _ch = h;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("清单菜单资源创建失败: " + ex.Message);
+                ReleaseCache();
+                return false;
+            }
+            finally
+            {
+                N.ReleaseDC(IntPtr.Zero, screen);
+            }
+        }
+
+        private void ReleaseCache()
+        {
+            if (_rg != null) { _rg.Dispose(); _rg = null; }
+            if (_rbmp != null) { _rbmp.Dispose(); _rbmp = null; }
+            if (_rdc != IntPtr.Zero)
+            {
+                if (_rdib != IntPtr.Zero)
+                {
+                    N.SelectObject(_rdc, _rdibOld);
+                    N.DeleteObject(_rdib);
+                    _rdib = IntPtr.Zero;
+                }
+                N.DeleteDC(_rdc);
+                _rdc = IntPtr.Zero;
+            }
+            _cw = 0; _ch = 0;
+        }
+
+        // ------------------------------------------------------------ 滑出动画
+        private void StartSlide()
+        {
+            _offFrom = _off;
+            _animStart = Environment.TickCount;
+            N.SetTimer(_h, new IntPtr(TIMER_ANIM), 16, IntPtr.Zero);
+        }
+
+        private void AnimTick()
+        {
+            int t = unchecked(Environment.TickCount - _animStart);
+            float p = t / (float)SLIDE_MS;
+            if (p < 0f) p = 0f;
+            if (p > 1f) p = 1f;
+            float e = 1f - (1f - p) * (1f - p) * (1f - p);
+            _off = _offFrom + (Ui.Px(SLIDE) - _offFrom) * e;
+            Render();
+            if (p >= 1f)
+            {
+                _off = Ui.Px(SLIDE);
+                N.KillTimer(_h, new IntPtr(TIMER_ANIM));
+            }
+        }
+
+        // ------------------------------------------------------------ 消息
         protected override IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l)
         {
             switch (m)
@@ -204,35 +462,83 @@ namespace EsayTodo
                 case W.WM_PAINT:
                     {
                         PAINTSTRUCT ps;
-                        IntPtr dc = N.BeginPaint(_h, out ps);
-                        DoPaint(dc);
+                        N.BeginPaint(_h, out ps);
                         N.EndPaint(_h, ref ps);
                         return IntPtr.Zero;
                     }
 
-                case W.WM_ACTIVATE:
+                case W.WM_TIMER:
+                    if (w.ToInt64() == TIMER_ANIM) { AnimTick(); return IntPtr.Zero; }
+                    if (w.ToInt64() == TIMER_DRAW)
                     {
-                        int state = (int)(w.ToInt64() & 0xFFFF);
-                        if (state == W.WA_INACTIVE && Environment.TickCount - _born > 250)
+                        int td = unchecked(Environment.TickCount - _drawStart);
+                        float pd = td / (float)DRAW_MS;
+                        if (pd < 0f) pd = 0f;
+                        if (pd > 1f) pd = 1f;
+                        float ed = 1f - (1f - pd) * (1f - pd) * (1f - pd);
+                        _drawX = _drawFromX * (1f - ed);
+                        _drawY = _drawFromY * (1f - ed);
+                        Render();
+                        if (pd >= 1f)
                         {
-                            Close();
-                            return IntPtr.Zero;
+                            _drawX = 0f; _drawY = 0f;
+                            N.KillTimer(_h, new IntPtr(TIMER_DRAW));
                         }
-                        break;
+                        return IntPtr.Zero;
                     }
+                    if (w.ToInt64() == TIMER_FADE)
+                    {
+                        int t = unchecked(Environment.TickCount - _fadeStart);
+                        _fade = t / (float)FADE_MS;
+                        if (_fade > 1f) _fade = 1f;
+                        Render();
+                        if (_fade >= 1f) N.KillTimer(_h, new IntPtr(TIMER_FADE));
+                        return IntPtr.Zero;
+                    }
+                    break;
+
+                case WM_MOUSELEAVE:
+                    _tracking = false;
+                    if (_hotRow != -1)
+                    {
+                        _hotRow = -1;
+                        _off = 0f;
+                        Render();
+                    }
+                    return IntPtr.Zero;
 
                 case W.WM_MOUSEMOVE:
                     {
+                        if (!_tracking)
+                        {
+                            N.TRACKMOUSEEVENT t = new N.TRACKMOUSEEVENT();
+                            t.cbSize = Marshal.SizeOf(typeof(N.TRACKMOUSEEVENT));
+                            t.dwFlags = TME_LEAVE;
+                            t.hwndTrack = _h;
+                            N.TrackMouseEvent(ref t);
+                            _tracking = true;
+                        }
                         Point p = MousePt(l);
                         int hr = -1;
-                        Layout();
-                        for (int i = 0; i < _rows.Count; i++) if (_rows[i].Contains(p)) { hr = i; break; }
-                        bool ho = _rOpen.Contains(p);
-                        if (hr != _hotRow || ho != _hotOpen)
+                        for (int i = 0; i < _rows.Count; i++)
+                        {
+                            Rectangle r = _rows[i];
+                            r.Inflate(Ui.Px(4), Ui.Px(3));
+                            if (r.Contains(p)) { hr = i; break; }
+                        }
+                        if (hr != _hotRow)
                         {
                             _hotRow = hr;
-                            _hotOpen = ho;
-                            N.InvalidateRect(_h, IntPtr.Zero, false);
+                            if (hr >= 0)
+                            {
+                                _off = 0;
+                                StartSlide();
+                            }
+                            else
+                            {
+                                _off = 0;
+                                                Render();
+                            }
                         }
                         return IntPtr.Zero;
                     }
@@ -240,21 +546,12 @@ namespace EsayTodo
                 case W.WM_LBUTTONDOWN:
                     {
                         Point p = MousePt(l);
-                        Layout();
-                        if (_rOpen.Contains(p))
-                        {
-                            MainWindow owner = _owner;
-                            Close();
-                            if (owner != null) owner.OpenFromCapsule();
-                            return IntPtr.Zero;
-                        }
                         for (int i = 0; i < _rows.Count; i++)
                         {
-                            if (_rows[i].Contains(p) && i < _items.Count)
+                            if (_rows[i].Contains(p) && i < _lists.Count)
                             {
-                                _s.Toggle(_items[i].Id);
-                                if (_owner != null) _owner.NotifyChanged();
-                                N.InvalidateRect(_h, IntPtr.Zero, false);
+                                MainWindow owner = _owner;
+                                if (owner != null) owner.OnMenuPick(_lists[i].Id);
                                 return IntPtr.Zero;
                             }
                         }
@@ -263,6 +560,13 @@ namespace EsayTodo
 
                 case W.WM_KEYDOWN:
                     if (w.ToInt32() == 27) { Close(); return IntPtr.Zero; }
+                    break;
+
+                case W.WM_DESTROY:
+                    N.KillTimer(_h, new IntPtr(TIMER_ANIM));
+                    N.KillTimer(_h, new IntPtr(TIMER_FADE));
+                    N.KillTimer(_h, new IntPtr(TIMER_DRAW));
+                    ReleaseCache();
                     break;
             }
             return base.WndProc(h, m, w, l);

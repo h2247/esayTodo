@@ -64,6 +64,8 @@ namespace EsayTodo
         public const int WS_EX_NOACTIVATE = 0x08000000;
 
         public const int CS_DBLCLKS = 0x0008;
+        public const int CS_DROPSHADOW = 0x00020000;
+        public const uint LWA_ALPHA = 0x00000002;
 
         public const int SW_HIDE = 0;
         public const int SW_SHOW = 5;
@@ -268,6 +270,15 @@ namespace EsayTodo
 
     internal static class N
     {
+        [StructLayout(LayoutKind.Sequential)]
+        public struct TRACKMOUSEEVENT
+        {
+            public int cbSize;
+            public int dwFlags;
+            public IntPtr hwndTrack;
+            public int dwHoverTime;
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern ushort RegisterClassEx(ref WNDCLASSEX lpwcx);
 
@@ -367,6 +378,12 @@ namespace EsayTodo
         public static extern short GetKeyState(int nVirtKey);
 
         [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int nVirtKey);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        [DllImport("user32.dll")]
         public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
 
         [DllImport("user32.dll")]
@@ -462,6 +479,29 @@ namespace EsayTodo
         [DllImport("gdi32.dll")]
         public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
 
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentProcess();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT tme);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool SetProcessWorkingSetSize(IntPtr hProcess,
+            IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+        // 把工作集里暂时用不到的页还给系统（.NET 自己不会主动还）
+        public static void TrimWorkingSet()
+        {
+            try
+            {
+                SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+            }
+            catch { }
+        }
+
         [DllImport("gdi32.dll")]
         public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
 
@@ -480,6 +520,12 @@ namespace EsayTodo
 
         [DllImport("gdi32.dll")]
         public static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int cx, int cy);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
 
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr CreateFont(int h, int w, int e, int o, int weight, uint italic,

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Web.Script.Serialization;
 
 namespace EsayTodo
 {
@@ -44,8 +43,16 @@ namespace EsayTodo
         public int CapsuleIdleAlpha = 55;      // 缩回后的不透明度 25 ~ 100
         public int CapsuleSmooth = 2;          // 边缘平滑 1 标准 / 2 平滑 / 3 极致
         // 行为
-        public bool CapsuleAutoShrink = true;  // 鼠标离开后自动缩回
         public bool CapsuleHideFullScreen = true; // 全屏程序时隐藏胶囊
+        public bool StartWithPanel = true;        // 启动时展开面板
+        public bool HideDone = false;             // 完成项自动隐藏
+        public bool TrayClickShowsPanel = true;   // 托盘左键单击显示面板
+        public double FontScale = 1.0;            // 字体大小 0.85 ~ 1.20
+        public double RowScale = 1.0;             // 行距 0.9 紧凑 / 1.0 标准 / 1.15 宽松
+        public int RingSeconds = 3;               // 提醒响铃间隔秒
+        public bool MuteAlarm = false;            // 提醒静音
+        public string Theme = "lin";              // lin 林 / paper 暖纸 / mo 墨
+        public int CharSpace = 0;                 // 字间距 0 标准 / 1 适中 / 2 宽松
     }
 
     internal class Store
@@ -57,13 +64,6 @@ namespace EsayTodo
         public Settings S = new Settings();
         public string CurrentList = "";
         public string FilePath = "";
-
-        private static JavaScriptSerializer Ser()
-        {
-            JavaScriptSerializer s = new JavaScriptSerializer();
-            s.MaxJsonLength = int.MaxValue;
-            return s;
-        }
 
         public static string DataDir
         {
@@ -124,7 +124,7 @@ namespace EsayTodo
             try
             {
                 string json = File.ReadAllText(FilePath, Encoding.UTF8);
-                object obj = Ser().DeserializeObject(json);
+                object obj = Json.Parse(json);
                 Dictionary<string, object> root = obj as Dictionary<string, object>;
                 if (root == null)
                 {
@@ -231,7 +231,16 @@ namespace EsayTodo
                     S.CapsuleScale = Clamp(Dbl(d, "capsuleScale", 1.0), 0.75, 1.60);
                     S.CapsuleIdleAlpha = ClampI((int)Dbl(d, "capsuleIdleAlpha", 55), 25, 100);
                     S.CapsuleSmooth = ClampI((int)Dbl(d, "capsuleSmooth", 2), 1, 3);
-                    S.CapsuleAutoShrink = Bl(d, "capsuleAutoShrink", true);
+                    S.StartWithPanel = Bl(d, "startWithPanel", true);
+                    S.HideDone = Bl(d, "hideDone", false);
+                    S.TrayClickShowsPanel = Bl(d, "trayClickShowsPanel", true);
+                    S.FontScale = Clamp(Dbl(d, "fontScale", 1.0), 0.85, 1.20);
+                    S.RowScale = Clamp(Dbl(d, "rowScale", 1.0), 0.9, 1.15);
+                    S.RingSeconds = ClampI((int)Dbl(d, "ringSeconds", 3), 1, 10);
+                    S.MuteAlarm = Bl(d, "muteAlarm", false);
+                    S.CharSpace = ClampI((int)Dbl(d, "charSpace", 0), 0, 2);
+                    S.Theme = Str(d, "theme");
+                    if (S.Theme != "lin" && S.Theme != "paper" && S.Theme != "mo") S.Theme = "lin";
                     S.CapsuleHideFullScreen = Bl(d, "capsuleHideFullScreen", true);
                 }
             }
@@ -287,14 +296,22 @@ namespace EsayTodo
                 s["capsuleScale"] = S.CapsuleScale;
                 s["capsuleIdleAlpha"] = S.CapsuleIdleAlpha;
                 s["capsuleSmooth"] = S.CapsuleSmooth;
-                s["capsuleAutoShrink"] = S.CapsuleAutoShrink;
+                s["startWithPanel"] = S.StartWithPanel;
+                s["hideDone"] = S.HideDone;
+                s["trayClickShowsPanel"] = S.TrayClickShowsPanel;
+                s["fontScale"] = S.FontScale;
+                s["rowScale"] = S.RowScale;
+                s["ringSeconds"] = S.RingSeconds;
+                s["muteAlarm"] = S.MuteAlarm;
+                s["theme"] = S.Theme;
+                s["charSpace"] = S.CharSpace;
                 s["capsuleHideFullScreen"] = S.CapsuleHideFullScreen;
                 root["settings"] = s;
 
                 string dir = Path.GetDirectoryName(FilePath);
                 if (dir != null && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 string tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, Ser().Serialize(root), new UTF8Encoding(false));
+                File.WriteAllText(tmp, Json.Write(root), new UTF8Encoding(false));
                 if (File.Exists(FilePath))
                 {
                     try { File.Delete(FilePath); } catch { }
@@ -361,7 +378,12 @@ namespace EsayTodo
         public List<TodoItem> Visible()
         {
             List<TodoItem> r = new List<TodoItem>();
-            foreach (TodoItem t in Todos) if (t.ListId == CurrentList) r.Add(t);
+            foreach (TodoItem t in Todos)
+            {
+                if (t.ListId != CurrentList) continue;
+                if (S.HideDone && t.Done) continue;
+                r.Add(t);
+            }
             r.Sort(delegate(TodoItem x, TodoItem y)
             {
                 int px = x.Pinned ? 0 : 1;

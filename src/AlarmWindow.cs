@@ -8,6 +8,8 @@ namespace EsayTodo
     /// </summary>
     internal class AlarmWindow : WinBase
     {
+        protected override bool DropShadow { get { return true; } }
+
         public const int ACT_DONE = 1;
         public const int ACT_SNOOZE = 2;
         public const int ACT_CLOSE = 3;
@@ -77,13 +79,16 @@ namespace EsayTodo
         private void StartSound()
         {
             Ring();
-            N.SetTimer(_h, new IntPtr(TIMER_RING), 2500, IntPtr.Zero);
+            int ms = 2500;
+            try { if (_owner != null) ms = Math.Max(1, _owner.Data.S.RingSeconds) * 1000; } catch { }
+            N.SetTimer(_h, new IntPtr(TIMER_RING), (uint)ms, IntPtr.Zero);
         }
 
         private void Ring()
         {
             try
             {
+                if (_owner != null && _owner.Data.S.MuteAlarm) return;
                 bool ok = N.PlaySound("SystemExclamation", IntPtr.Zero, W.SND_ALIAS | W.SND_ASYNC | W.SND_NODEFAULT);
                 if (!ok) N.MessageBeep(0x00000030);
             }
@@ -135,8 +140,7 @@ namespace EsayTodo
         protected override void Paint(Graphics g, int w, int h)
         {
             Layout();
-            using (SolidBrush b = new SolidBrush(T.Card)) g.FillRectangle(b, 0, 0, w, h);
-            T.StrokeRound(g, new Rectangle(0, 0, w - 1, h - 1), Ui.Px(16), Color.FromArgb(0xC9, 0xD8, 0xB9), Math.Max(1f, Ui.Scale));
+            T.DialogFrame(g, w, h, Ui.Px(16));
 
             // 顶部小圆点 + 标题
             T.FillRound(g, new Rectangle(Ui.Px(18), Ui.Px(20), Ui.Px(8), Ui.Px(8)), Ui.Px(4), T.Accent);
@@ -149,8 +153,7 @@ namespace EsayTodo
                 new Rectangle(Ui.Px(18), Ui.Px(40), w - Ui.Px(36), Ui.Px(50)),
                 StringAlignment.Near, StringAlignment.Center, false);
 
-            T.FillRound(g, _rDone, Ui.Px(9), T.Accent);
-            T.TextCenter(g, "完成", T.BodyBold, Color.White, _rDone);
+            T.Btn(g, _rDone, "完成", 1, true);
 
             if (!_weekly)
             {
@@ -158,21 +161,28 @@ namespace EsayTodo
                 T.TextCenter(g, "稍后 5 分钟", T.Body, T.AccentDeep, _rSnooze);
             }
 
-            T.FillRound(g, _rClose, Ui.Px(9), Color.FromArgb(0xF0, 0xF2, 0xEA));
-            T.TextCenter(g, "关闭", T.Body, T.Muted, _rClose);
+            T.Btn(g, _rClose, "关闭", 0, false);
+        }
+
+        private static float MW(Graphics g, string s, Font f)
+        {
+            if (s == null || s.Length == 0) return 0f;
+            float w = g.MeasureString(s, f).Width;
+            if (T.CharSpace > 0.01f && s.Length > 1) w += (s.Length - 1) * T.CharSpace;
+            return w;
         }
 
         private static string Wrap2(Graphics g, string text, Font f, float maxW)
         {
             if (string.IsNullOrEmpty(text)) return "";
-            if (g.MeasureString(text, f).Width <= maxW) return text;
+            if (MW(g, text, f) <= maxW) return text;
             int cut = text.Length;
-            while (cut > 1 && g.MeasureString(text.Substring(0, cut), f).Width > maxW) cut--;
+            while (cut > 1 && MW(g, text.Substring(0, cut), f) > maxW) cut--;
             string l1 = text.Substring(0, cut);
             string rest = text.Substring(cut);
-            if (g.MeasureString(rest, f).Width <= maxW) return l1 + "\n" + rest;
+            if (MW(g, rest, f) <= maxW) return l1 + "\n" + rest;
             int cut2 = rest.Length;
-            while (cut2 > 1 && g.MeasureString(rest.Substring(0, cut2) + "…", f).Width > maxW) cut2--;
+            while (cut2 > 1 && MW(g, rest.Substring(0, cut2) + "…", f) > maxW) cut2--;
             return l1 + "\n" + rest.Substring(0, cut2) + "…";
         }
 

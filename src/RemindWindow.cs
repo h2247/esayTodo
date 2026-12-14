@@ -8,6 +8,8 @@ namespace EsayTodo
     /// </summary>
     internal class RemindWindow : WinBase
     {
+        protected override bool DropShadow { get { return true; } }
+
         private const int PAD = 16;
         private const int CELL_W = 41;
         private const int CELL_H = 26;
@@ -141,8 +143,7 @@ namespace EsayTodo
         protected override void Paint(Graphics g, int w, int h)
         {
             Layout();
-            using (SolidBrush b = new SolidBrush(T.Card)) g.FillRectangle(b, 0, 0, w, h);
-            T.StrokeRound(g, new Rectangle(0, 0, w - 1, h - 1), Ui.Px(16), T.Border, 1f);
+            T.DialogFrame(g, w, h, Ui.Px(16));
 
             T.TextLeft(g, "选择提醒时间", T.BodyBold, T.Text, Ui.Px(PAD), Ui.Px(12), Ui.Px(140), Ui.Px(20));
             T.Str(g, _pick.ToString("yyyy-MM-dd HH:mm"), T.Mini, T.AccentDeep,
@@ -174,9 +175,9 @@ namespace EsayTodo
                 if (sel)
                     T.FillRound(g, box, Ui.Px(6), T.Accent);
                 else if (isToday)
-                    T.StrokeRound(g, box, Ui.Px(6), Color.FromArgb(0xBF, 0xD2, 0xAA), Math.Max(1f, Ui.Scale));
+                    T.StrokeRound(g, box, Ui.Px(6), T.Border, Math.Max(1f, Ui.Scale));
 
-                Color c = sel ? Color.White : (cur ? (isToday ? T.AccentDeep : T.Text) : T.TextDone);
+                Color c = sel ? T.OnAccent : (cur ? (isToday ? T.AccentDeep : T.Text) : T.TextDone);
                 T.Str(g, d.Day.ToString(), T.Small, c, box, StringAlignment.Center, StringAlignment.Center, false);
             }
 
@@ -191,12 +192,12 @@ namespace EsayTodo
             {
                 T.FillRound(g, wbox, Ui.Px(5), T.Accent);
                 Rectangle inner = new Rectangle(wbox.X + Ui.Px(3), wbox.Y + Ui.Px(3), wbox.Width - Ui.Px(6), wbox.Height - Ui.Px(6));
-                T.Check(g, inner, Color.White, Math.Max(1.3f, 1.6f * Ui.Scale));
+                T.Check(g, inner, T.OnAccent, Math.Max(1.3f, 1.6f * Ui.Scale));
             }
             else
             {
-                T.FillRound(g, wbox, Ui.Px(5), Color.White);
-                T.StrokeRound(g, wbox, Ui.Px(5), Color.FromArgb(0xCF, 0xD9, 0xC4), Math.Max(1f, 1.2f * Ui.Scale));
+                T.FillRound(g, wbox, Ui.Px(5), T.Field);
+                T.StrokeRound(g, wbox, Ui.Px(5), T.Border, Math.Max(1f, 1.2f * Ui.Scale));
             }
             T.TextLeft(g, "每周重复", T.Small, _weekly ? T.AccentDeep : T.Text,
                 wbox.Right + Ui.Px(8), Ui.Px(386), Ui.Px(72), Ui.Px(20));
@@ -207,10 +208,8 @@ namespace EsayTodo
                     StringAlignment.Near, StringAlignment.Center, false);
             }
 
-            T.FillRound(g, _rOk, Ui.Px(9), T.Accent);
-            T.TextCenter(g, "确定", T.BodyBold, Color.White, _rOk);
-            T.FillRound(g, _rCancel, Ui.Px(9), Color.FromArgb(0xF0, 0xF2, 0xEA));
-            T.TextCenter(g, "取消", T.Body, T.Muted, _rCancel);
+            T.Btn(g, _rOk, "确定", 1, true);
+            T.Btn(g, _rCancel, "取消", 0, false);
         }
 
         private void DrawNav(Graphics g, Rectangle r, string glyph)
@@ -236,7 +235,7 @@ namespace EsayTodo
                 Font fo;
                 if (k == 0) { c = T.AccentDeep; fo = T.BodyBold; }
                 else if (k == 1 || k == -1) { c = T.Muted; fo = T.Body; }
-                else { c = Color.FromArgb(0xC8, 0xD0, 0xC2); fo = T.Body; }
+                else { c = T.Faint; fo = T.Body; }
                 T.Str(g, v.ToString("00"), fo, c, new Rectangle(r.X, y, r.Width, rowH),
                     StringAlignment.Center, StringAlignment.Center, false);
             }
