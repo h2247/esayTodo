@@ -21,10 +21,8 @@ namespace EsayTodo
         private const int SLIDE = 8;      // 悬停滑出距离
         private const int SLIDE_MS = 110;
         private const int TIMER_ANIM = 1;
-        private const int TIMER_FADE = 2;
-        private const int FADE_MS = 180;
-        private const int DRAW_MS = 280;
-        private const int TIMER_DRAW = 3;
+        private const int TIMER_TWEEN = 2;
+        private const int TWEEN_MS = 170;      // 参考时长：用来折算移动速度
         private const int WM_MOUSELEAVE = 0x02A3;
         private const int TME_LEAVE = 0x00000002;
 
@@ -40,6 +38,10 @@ namespace EsayTodo
         private List<int> _numW = new List<int>();
         private int _hotRow = -1;
         private bool _dead;
+        private bool _closing;                                  // 正在收回（走到位就销毁）
+        private bool _openTarget = true;                        // 动画目标：true 展开 / false 收回
+        private float _twSpeed = 1f;                            // 像素 / 毫秒
+        private int _twLast;
 
         private int _dirX = -1;           // -1: 往左滑  +1: 往右滑
         private float _off;
@@ -48,11 +50,9 @@ namespace EsayTodo
         private int _wx, _wy;
         private int _flat = 2;
         private float _fade = 1f;
-        private int _fadeStart;
         private bool _tracking;
         private float _drawX, _drawY;
         private float _drawFromX, _drawFromY;
-        private int _drawStart;
 
         // 分层窗口渲染缓存
         private IntPtr _rdc = IntPtr.Zero;
@@ -81,7 +81,6 @@ namespace EsayTodo
 
             _wx = x; _wy = y;
             _fade = 0f;
-            _fadeStart = Environment.TickCount;
 
             // 抽屉效果：整块内容从贴的那个边外面滑进来
             bool vertical = (_side == "top" || _side == "bottom");
@@ -89,12 +88,12 @@ namespace EsayTodo
             else { _drawFromX = (_dirX < 0) ? w : -w; _drawFromY = 0; }
             _drawX = _drawFromX;
             _drawY = _drawFromY;
-            _drawStart = Environment.TickCount;
+            _openTarget = true;
+            _closing = false;
 
             Layout();
             Render();
-            N.SetTimer(_h, new IntPtr(TIMER_FADE), 16, IntPtr.Zero);
-            N.SetTimer(_h, new IntPtr(TIMER_DRAW), 16, IntPtr.Zero);
+            StartTween();
             N.ShowWindow(_h, W.SW_SHOWNA);
             return true;
         }
@@ -207,6 +206,70 @@ namespace EsayTodo
         public void CloseNow()
         {
             Close();
+        }
+
+        public bool IsClosing { get { return _closing; } }
+
+        // 收回：改目标为"关"，补间会从当前位移/透明度一路滑回去，走到位再销毁
+        public void CloseAnimated()
+        {
+            if (_h == IntPtr.Zero || _dead || _closing) return;
+            _closing = true;
+            _openTarget = false;
+            N.KillTimer(_h, new IntPtr(TIMER_ANIM));
+            StartTween();
+        }
+
+        // 收回途中又点了胶囊：目标改成"开"，从当前位置原路滑回来
+        public void CancelClose()
+        {
+            if (!_closing || _h == IntPtr.Zero) return;
+            _closing = false;
+            _openTarget = true;
+            StartTween();
+        }
+
+        // 速度制：值始终以恒定速度追"最新目标"。连点时目标一变就直接接着追，前面的操作不用走完
+        private void StartTween()
+        {
+            float span = Math.Max(1f, Math.Max(Math.Abs(_drawFromX), Math.Abs(_drawFromY)));
+            _twSpeed = span / TWEEN_MS;
+            _twLast = Environment.TickCount;
+            N.SetTimer(_h, new IntPtr(TIMER_TWEEN), 16, IntPtr.Zero);
+        }
+
+        private void TweenTick()
+        {
+            int now = Environment.TickCount;
+            float dt = unchecked(now - _twLast);
+            if (dt < 0f) dt = 0f;
+            if (dt > 50f) dt = 50f;
+            _twLast = now;
+
+            float tx = _openTarget ? 0f : _drawFromX;
+            float ty = _openTarget ? 0f : _drawFromY;
+            float tf = _openTarget ? 1f : 0f;
+
+            float span = Math.Max(1f, Math.Max(Math.Abs(_drawFromX), Math.Abs(_drawFromY)));
+            float d = Math.Max(Math.Max(Math.Abs(tx - _drawX), Math.Abs(ty - _drawY)), Math.Abs(tf - _fade) * span);
+            float step = _twSpeed * dt;
+
+            if (step >= d)
+            {
+                _drawX = tx; _drawY = ty; _fade = tf;
+                Render();
+                N.KillTimer(_h, new IntPtr(TIMER_TWEEN));
+                if (!_openTarget) Close();
+                return;
+            }
+            if (d > 0.001f)
+            {
+                float k = step / d;
+                _drawX += (tx - _drawX) * k;
+                _drawY += (ty - _drawY) * k;
+                _fade += (tf - _fade) * k;
+            }
+            Render();
         }
 
         // 全屏游戏时临时藏起来，退出全屏再放回来（不销毁，状态全保留）
@@ -468,33 +531,8 @@ namespace EsayTodo
                     }
 
                 case W.WM_TIMER:
+                    if (w.ToInt64() == TIMER_TWEEN) { TweenTick(); return IntPtr.Zero; }
                     if (w.ToInt64() == TIMER_ANIM) { AnimTick(); return IntPtr.Zero; }
-                    if (w.ToInt64() == TIMER_DRAW)
-                    {
-                        int td = unchecked(Environment.TickCount - _drawStart);
-                        float pd = td / (float)DRAW_MS;
-                        if (pd < 0f) pd = 0f;
-                        if (pd > 1f) pd = 1f;
-                        float ed = 1f - (1f - pd) * (1f - pd) * (1f - pd);
-                        _drawX = _drawFromX * (1f - ed);
-                        _drawY = _drawFromY * (1f - ed);
-                        Render();
-                        if (pd >= 1f)
-                        {
-                            _drawX = 0f; _drawY = 0f;
-                            N.KillTimer(_h, new IntPtr(TIMER_DRAW));
-                        }
-                        return IntPtr.Zero;
-                    }
-                    if (w.ToInt64() == TIMER_FADE)
-                    {
-                        int t = unchecked(Environment.TickCount - _fadeStart);
-                        _fade = t / (float)FADE_MS;
-                        if (_fade > 1f) _fade = 1f;
-                        Render();
-                        if (_fade >= 1f) N.KillTimer(_h, new IntPtr(TIMER_FADE));
-                        return IntPtr.Zero;
-                    }
                     break;
 
                 case WM_MOUSELEAVE:
@@ -544,12 +582,14 @@ namespace EsayTodo
                     }
 
                 case W.WM_LBUTTONDOWN:
+                case W.WM_LBUTTONDBLCLK:      // 快速连点时第二下会变成 DBLCLK，一样当点击处理
                     {
                         Point p = MousePt(l);
                         for (int i = 0; i < _rows.Count; i++)
                         {
                             if (_rows[i].Contains(p) && i < _lists.Count)
                             {
+                                if (_closing) CancelClose();   // 收回动画中点到项：先恢复再执行
                                 MainWindow owner = _owner;
                                 if (owner != null) owner.OnMenuPick(_lists[i].Id);
                                 return IntPtr.Zero;
@@ -564,19 +604,19 @@ namespace EsayTodo
 
                 case W.WM_DESTROY:
                     N.KillTimer(_h, new IntPtr(TIMER_ANIM));
-                    N.KillTimer(_h, new IntPtr(TIMER_FADE));
-                    N.KillTimer(_h, new IntPtr(TIMER_DRAW));
+                    N.KillTimer(_h, new IntPtr(TIMER_TWEEN));
                     ReleaseCache();
                     break;
             }
             return base.WndProc(h, m, w, l);
         }
 
-        private static Point MousePt(IntPtr l)
+        private Point MousePt(IntPtr l)
         {
             int x = (short)(l.ToInt64() & 0xFFFF);
             int y = (short)((l.ToInt64() >> 16) & 0xFFFF);
-            return new Point(x, y);
+            // 抽屉动画还没播完时画面是平移绘制的，点击判定也要跟着平移，否则点下去不中
+            return new Point((int)Math.Round(x - _drawX), (int)Math.Round(y - _drawY));
         }
     }
 }

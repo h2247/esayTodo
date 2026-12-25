@@ -50,8 +50,8 @@ namespace EsayTodo
         private const int TIMER_CAP = 3;
         private const int TIMER_FADE = 4;
         private const int TIMER_REGION = 5;
-        private const int REGION_MS = 300;
-        private const int FADE_MS = 200;
+        private const int REGION_MS = 170;      // 参考时长：用来折算移动速度（全幅走完约这么久）
+        private const int FADE_MS = 120;
 
         private const int WM_APP_SUBMIT = 0x0400 + 7;
         private const int WM_APP_CAPSULE = 0x0400 + 8;
@@ -86,8 +86,10 @@ namespace EsayTodo
         private int _fadeStart;
 
         // 展开/收起时的矩形裁剪动画
-        private Rectangle _regFrom, _regTo;
-        private int _regStart;
+        private Rectangle _regTo;
+        private float _regL, _regT, _regR, _regB;   // 当前可见区域的四条边（浮点，补间用）
+        private float _regSpeed = 2.6f;         // 像素 / 毫秒：恒定速度追最新目标
+        private int _regLast;
         private int _regMode;       // 1 展开 2 收起
 
         private float CapScale
@@ -950,7 +952,11 @@ namespace EsayTodo
             int y = (short)((l.ToInt64() >> 16) & 0xFFFF);
             Point p = new Point(x, y);
             int idx = RowAt(p);
-            if (idx < 0 || idx >= _items.Count) return;
+            if (idx < 0 || idx >= _items.Count)
+            {
+                OnLeftDown(l);   // 没点在待办行上：双击的第二下当普通点击（按钮、清单胶囊、收起按钮等）
+                return;
+            }
             if (CheckRect(_rows[idx]).Contains(p)) return;
             EditTodo(idx);
         }
@@ -1112,7 +1118,13 @@ namespace EsayTodo
 
         public void OpenMenuFromCapsule(CapsuleWindow cap)
         {
-            if (_drop != null) { _drop.CloseNow(); return; }
+            if (_drop != null)
+            {
+                if (_drop.IsClosing) { _drop.CancelClose(); cap.SetMenuOpen(true); return; }   // 收回途中再点：原路滑回来
+                _drop.CloseAnimated();                                   // 点胶囊收回：播收回动画
+                cap.SetMenuOpen(false);                                  // 箭头立刻跟着变，不等动画播完
+                return;
+            }
             Rectangle r = cap.ScreenRect();
             DropListWindow w = new DropListWindow();
             if (w.Open(this, r, cap.Side))
@@ -1151,13 +1163,14 @@ namespace EsayTodo
             if (top + h > wa.Bottom) top = wa.Bottom - h;
             if (top < wa.Top) top = wa.Top;
 
+            bool wasShowing = N.IsWindowVisible(_h);   // 收缩动画中被打断时窗口还显示着
             N.SetWindowPos(_h, IntPtr.Zero, left, top, w, h, W.SWP_NOZORDER | W.SWP_NOACTIVATE);
             N.SetWindowPos(_h, _s.S.AlwaysOnTop ? W.HWND_TOPMOST : W.HWND_NOTOPMOST,
                 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE);
             N.ShowWindow(_h, W.SW_SHOW);
             if (_edit != IntPtr.Zero) N.ShowWindow(_edit, W.SW_HIDE);
             N.InvalidateRect(_h, IntPtr.Zero, false);
-            StartFadeIn();
+            if (!wasShowing) StartFadeIn();
             StartRegion(new Rectangle(0, 0, Ui.Px(64), Ui.Px(64)), new Rectangle(0, 0, _w, _hgt), 1);
             N.SetForegroundWindow(_h);
             if (_cap != null) _cap.BringToFront();   // 胶囊始终可点
@@ -1191,6 +1204,15 @@ namespace EsayTodo
         {
             if (!_visible || _h == IntPtr.Zero) return;
             _visible = false;
+            // 还在淡入就立刻停掉并恢复不透明，避免和收缩动画打架
+            N.KillTimer(_h, new IntPtr(TIMER_FADE));
+            try
+            {
+                IntPtr ex = N.GetWindowLongPtrSafe(_h, W.GWL_EXSTYLE);
+                if ((ex.ToInt64() & (long)W.WS_EX_LAYERED) != 0)
+                    N.SetWindowLongPtr(_h, W.GWL_EXSTYLE, new IntPtr(ex.ToInt64() & ~(long)W.WS_EX_LAYERED));
+            }
+            catch { }
             StartRegion(new Rectangle(0, 0, _w, _hgt), new Rectangle(0, 0, Ui.Px(2), Ui.Px(2)), 2);
         }
 
@@ -1241,35 +1263,65 @@ namespace EsayTodo
         }
 
         // ---- 展开/收起的矩形裁剪动画：展开从左上方长出，收起往右下方缩回
+        // 补间模型：记录当前边界，每段从当前值走向目标；时长按剩余距离折算，可随时打断
         private void StartRegion(Rectangle from, Rectangle to, int mode)
         {
-            _regFrom = from;
+            if (_regMode == 0)
+            {
+                _regL = from.Left; _regT = from.Top; _regR = from.Right; _regB = from.Bottom;
+            }
             _regTo = to;
             _regMode = mode;
-            _regStart = Environment.TickCount;
-            IntPtr rgn = N.CreateRoundRectRgn(from.Left, from.Top, from.Right, from.Bottom,
-                RoundR * 2, RoundR * 2);
+            // 速度按窗口全幅折算：全幅约走 REGION_MS，剩余越少走得越快；打断时目标一换，直接接着追
+            float span = Math.Max(1f, Math.Max((float)_w, (float)_hgt));
+            _regSpeed = span / REGION_MS;
+            _regLast = Environment.TickCount;
+
+            int l = (int)Math.Round(_regL), tp = (int)Math.Round(_regT);
+            int r = (int)Math.Round(_regR), b = (int)Math.Round(_regB);
+            int rad = RoundR * 2;
+            if (rad > r - l) rad = Math.Max(2, r - l);
+            if (rad > b - tp) rad = Math.Max(2, b - tp);
+            IntPtr rgn = N.CreateRoundRectRgn(l, tp, r, b, rad, rad);
             N.SetWindowRgn(_h, rgn, true);
             N.SetTimer(_h, new IntPtr(TIMER_REGION), 16, IntPtr.Zero);
         }
 
         private void RegionTick()
         {
-            int t = unchecked(Environment.TickCount - _regStart);
-            float p = t / (float)REGION_MS;
-            if (p < 0f) p = 0f;
-            if (p > 1f) p = 1f;
-            float e = 1f - (1f - p) * (1f - p) * (1f - p);
+            int now = Environment.TickCount;
+            float dt = unchecked(now - _regLast);
+            if (dt < 0f) dt = 0f;
+            if (dt > 50f) dt = 50f;      // 卡了一下也别一下跳太远
+            _regLast = now;
 
-            int l = _regFrom.Left + (int)((_regTo.Left - _regFrom.Left) * e);
-            int tp = _regFrom.Top + (int)((_regTo.Top - _regFrom.Top) * e);
-            int r = _regFrom.Right + (int)((_regTo.Right - _regFrom.Right) * e);
-            int b = _regFrom.Bottom + (int)((_regTo.Bottom - _regFrom.Bottom) * e);
+            float d = Math.Max(Math.Max(Math.Abs(_regTo.Left - _regL), Math.Abs(_regTo.Top - _regT)),
+                               Math.Max(Math.Abs(_regTo.Right - _regR), Math.Abs(_regTo.Bottom - _regB)));
+            float step = _regSpeed * dt;
+            bool reached = false;
+            if (step >= d)
+            {
+                _regL = _regTo.Left; _regT = _regTo.Top; _regR = _regTo.Right; _regB = _regTo.Bottom;
+                reached = true;
+            }
+            else if (d > 0.01f)
+            {
+                float k = step / d;
+                _regL += (_regTo.Left - _regL) * k;
+                _regT += (_regTo.Top - _regT) * k;
+                _regR += (_regTo.Right - _regR) * k;
+                _regB += (_regTo.Bottom - _regB) * k;
+            }
+
+            int l = (int)Math.Round(_regL);
+            int tp = (int)Math.Round(_regT);
+            int r = (int)Math.Round(_regR);
+            int b = (int)Math.Round(_regB);
             if (r < l + 2) r = l + 2;
             if (b < tp + 2) b = tp + 2;
 
             // 收起的最后一段：区域小到看不出了就直接收尾，不再显示这个小方块
-            bool done = p >= 1f || (_regMode == 2 && (r - l) <= 6 && (b - tp) <= 6);
+            bool done = reached || (_regMode == 2 && (r - l) <= 6 && (b - tp) <= 6);
 
             // 动画的每一步也用圆角区域：矩形区域会把面板的圆角切成直角，展开时左上角就会露出来
             int rad = RoundR * 2;
@@ -1295,6 +1347,7 @@ namespace EsayTodo
                     // 反过来写（先 SetWindowRgn(NULL)）会让整块面板在一帧内重新可见 —— 就是那一下闪烁。
                     HidePanelCore();
                     N.SetWindowRgn(_h, IntPtr.Zero, true);
+                    N.TrimWorkingSet();   // 收起动画结束：把这一轮重绘用的页面还给系统
                 }
                 _regMode = 0;
             }

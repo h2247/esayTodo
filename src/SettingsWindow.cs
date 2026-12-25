@@ -632,6 +632,7 @@ namespace EsayTodo
                     }
 
                 case W.WM_LBUTTONDOWN:
+                case W.WM_LBUTTONDBLCLK:
                     {
                         int x = (short)(l.ToInt64() & 0xFFFF);
                         int y = (short)((l.ToInt64() >> 16) & 0xFFFF);

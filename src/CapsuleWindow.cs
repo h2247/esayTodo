@@ -13,6 +13,7 @@ namespace EsayTodo
     internal class CapsuleWindow : WinBase
     {
         private const int TIMER_TICK = 1;
+        private int _tickMs = 200;        // 当前定时器间隔（全屏隐藏时降到 3 秒，减少唤醒）
         private const int CAP_FADE_DELAY = 500;
 
         private Store _s;
@@ -361,6 +362,14 @@ namespace EsayTodo
         }
 
         // ------------------------------------------------------------ 定时任务
+        private void SetTickRate(int ms)
+        {
+            if (_tickMs == ms || _h == IntPtr.Zero) return;
+            _tickMs = ms;
+            N.KillTimer(_h, new IntPtr(TIMER_TICK));
+            N.SetTimer(_h, new IntPtr(TIMER_TICK), (uint)ms, IntPtr.Zero);
+        }
+
         private void Tick()
         {
             bool fs = _s.S.CapsuleHideFullScreen && IsFullScreenApp();
@@ -370,16 +379,19 @@ namespace EsayTodo
                 if (fs)
                 {
                     N.ShowWindow(_h, W.SW_HIDE);
+                    N.TrimWorkingSet();
+                    SetTickRate(3000);       // 全屏游戏：每 3 秒醒一次检查是否退出就够，别一直把页面拉回内存
                     if (_panel != null) _panel.SetMenuForFullScreen(false);   // 菜单也不挡游戏
                 }
                 else
                 {
+                    SetTickRate(200);
                     N.ShowWindow(_h, W.SW_SHOWNA);
                     N.TrimWorkingSet();
                     if (_panel != null) _panel.SetMenuForFullScreen(true);
                 }
             }
-            if (fs) return;
+            if (fs) { N.TrimWorkingSet(); return; }   // 每次醒来检查完立刻把页面还给系统
 
             POINT cur;
             N.GetCursorPos(out cur);
@@ -494,6 +506,7 @@ namespace EsayTodo
                     break;
 
                 case W.WM_LBUTTONDOWN:
+                case W.WM_LBUTTONDBLCLK:      // 快速连点时第二下会变成 DBLCLK，一样当按下处理
                     N.GetCursorPos(out _down);
                     _pressed = true;
                     _moved = false;

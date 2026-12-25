@@ -45,6 +45,7 @@ namespace EsayTodo
         private Item _pendingSub;
         private int _wx, _wy;
         private bool _wasDown;      // 上一轮鼠标按键状态（用于检测"新按下"）
+        private bool _outsideClick; // 本次关闭是因为点了外面（子菜单要把这个信号传回父菜单）
 
         // 分层窗口缓冲
         private IntPtr _rdc = IntPtr.Zero;
@@ -67,6 +68,7 @@ namespace EsayTodo
             _result = 0;
             _hot = -1;
             _pendingSub = null;
+            _outsideClick = false;
 
             int w, h;
             Measure(out w, out h);
@@ -103,7 +105,7 @@ namespace EsayTodo
                         // 菜单开着时点在外面：关掉菜单，并吞掉这次点击（不再传给主窗口）
                         if (msg.message == 0x0201 || msg.message == 0x0204)
                         {
-                            if (!InWindow()) { _done = true; break; }
+                            if (!InWindow()) { _done = true; _outsideClick = true; break; }
                         }
                         got = true;
                         if (msg.message == 0x0012) { _done = true; break; }         // WM_QUIT
@@ -116,7 +118,7 @@ namespace EsayTodo
                     if (_pendingSub != null) { OpenSub(); continue; }
 
                     bool down = IsMouseDown();
-                    if (down && !_wasDown && !InWindow()) _done = true;
+                    if (down && !_wasDown && !InWindow()) { _done = true; _outsideClick = true; }
                     _wasDown = down;
                     if (!got) System.Threading.Thread.Sleep(8);
                 }
@@ -152,10 +154,26 @@ namespace EsayTodo
             int ry = (idx >= 0 && idx < _rows.Count) ? _rows[idx].Y : 0;
 
             MenuWindow sub = new MenuWindow();
-            int sx = _wx + _w - Ui.Px(4);
+            // 先量一下子菜单多大，判断右侧放不放得下
+            sub._items = it.Sub;
+            int sw, sh;
+            sub.Measure(out sw, out sh);
+            sub._items = new List<Item>();
+
+            Rectangle wa = Screen();
+            int sx = _wx + _w - Ui.Px(4);          // 默认贴主菜单右边
+            if (sx + sw > wa.Right)
+            {
+                sx = _wx - sw + Ui.Px(4);          // 右边放不下 → 翻到主菜单左边，不盖住主菜单
+                if (sx < wa.Left) sx = wa.Left;
+            }
             int sy = _wy + ry;
+            if (sy + sh > wa.Bottom) sy = wa.Bottom - sh;
+            if (sy < wa.Top) sy = wa.Top;
             uint res = sub.ShowModal(_h, it.Sub, sx, sy);
 
+            // 子菜单是因为"点了外面"关闭的：一级菜单也一起关掉，不要把菜单留在屏幕上
+            if (sub._outsideClick) { _done = true; _outsideClick = true; return; }
             if (res != 0) { _result = res; _done = true; return; }
 
             // 子菜单关掉、外层继续
@@ -411,6 +429,7 @@ namespace EsayTodo
                         if (x < 0 || y < 0 || x >= _w || y >= _hgt)
                         {
                             _done = true;      // 点在外面：关掉菜单，并吃掉这次点击
+                            _outsideClick = true;
                             return IntPtr.Zero;
                         }
                         break;
